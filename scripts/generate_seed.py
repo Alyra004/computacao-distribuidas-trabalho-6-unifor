@@ -2,7 +2,7 @@
 
 Perfis embutidos:
 - small: 10 usuários, 20 músicas, 15 playlists, 3–5 músicas por playlist -> contracts/seed/seed_small.json
-- large: 50 usuários, 500 músicas, 50 playlists, 200 músicas por playlist -> contracts/seed/seed_large.json
+- large: 100 usuários, 2000 músicas, 1000 playlists (10 por usuário), 100 músicas por playlist -> contracts/seed/seed_large.json
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ PLAYLIST_MOODS = [
 
 PROFILES: dict[str, dict[str, int]] = {
     "small": {"users": 10, "songs": 20, "playlists": 15, "min_songs": 3, "max_songs": 5},
-    "large": {"users": 50, "songs": 500, "playlists": 50, "min_songs": 200, "max_songs": 200},
+    "large": {"users": 100, "songs": 2000, "playlists": 1000, "min_songs": 100, "max_songs": 100},
 }
 
 
@@ -121,10 +121,10 @@ def main() -> None:
         default="all",
         help="Perfil de massa de dados a gerar.",
     )
-    parser.add_argument("--users", type=int, default=50)
-    parser.add_argument("--songs", type=int, default=500)
-    parser.add_argument("--playlists", type=int, default=50)
-    parser.add_argument("--songs-per-playlist", type=int, default=200)
+    parser.add_argument("--users", type=int, default=100)
+    parser.add_argument("--songs", type=int, default=2000)
+    parser.add_argument("--playlists", type=int, default=1000)
+    parser.add_argument("--songs-per-playlist", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args()

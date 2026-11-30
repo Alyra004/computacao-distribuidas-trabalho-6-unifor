@@ -162,7 +162,7 @@ def main() -> None:
         default=["rest", "soap", "graphql", "grpc"],
         choices=["rest", "soap", "graphql", "grpc"],
     )
-    parser.add_argument("--dataset", default="small", help="default | small | large | caminho para JSON")
+    parser.add_argument("--dataset", default="large", help="default | small | large | caminho para JSON")
     parser.add_argument("--users", nargs="+", type=int, default=[10, 50, 100, 200])
     parser.add_argument("--spawn-rate", type=int, default=10)
     parser.add_argument("--duration", default="30s")

@@ -91,12 +91,12 @@ Além das operações completas de **CRUD** para `Usuario`, `Musica` e `Playlist
 ├── contracts/                     # Contratos neutros de linguagem e dados iniciais
 │   ├── openapi/openapi.yaml       # Especificação OpenAPI 3.0 (REST)
 │   ├── soap/streaming.wsdl        # Contrato WSDL 1.1 + XSD (SOAP)
+│   ├── soap/playground.html       # Interface web interativa para chamadas SOAP
 │   ├── graphql/schema.graphql     # Schema GraphQL SDL
 │   ├── proto/streaming.proto      # Contrato Protobuf (gRPC)
 │   └── seed/                      # Datasets determinísticos compartilhados
-│       ├── initial_data.json
-│       ├── seed_small.json
-│       └── seed_large.json
+│       ├── initial_data.json      # Massa pequena legível para demonstração
+│       └── seed_large.json        # Massa única de benchmark (100u, 2.000m, 1.000p × 100m)
 ├── python/                        # Ecossistema Python (núcleo comum + 4 APIs)
 │   ├── common/                    # Modelos, repositório em memória e StreamingService
 │   ├── rest_api/                  # API REST (porta 8001)
@@ -200,15 +200,15 @@ docker compose up -d --force-recreate
 
 > Com a `.venv` ativada (`.\.venv\Scripts\Activate.ps1`) ou usando `.\.venv\Scripts\python.exe`:
 
-### 5.1 Gerar perfis de massa de dados (`small` e `large`)
+### 5.1 Gerar a massa de dados realista (`large`)
 
 ```powershell
-# Gera contracts/seed/seed_small.json (3-5 músicas/playlist) e seed_large.json (200 músicas/playlist)
-python scripts/generate_seed.py --profile all
+# Gera contracts/seed/seed_large.json (100 usuários, 2.000 músicas, 1.000 playlists com 100 músicas cada)
+python scripts/generate_seed.py --profile large
 
-# Para subir o Docker Compose usando o dataset grande:
+# Para subir o Docker Compose usando o dataset realista:
 $env:SEED_DATA_PATH="/app/contracts/seed/seed_large.json"
-docker compose up -d
+docker compose up -d --force-recreate
 ```
 
 ### 5.2 Validar os 8 serviços ativos (Smoke Test)
@@ -220,18 +220,14 @@ python scripts/smoke_test.py --langs python java --techs rest soap graphql grpc
 ### 5.3 Executar baterias Locust e gerar gráficos
 
 ```powershell
-# Bateria com perfil pequeno (apenas leitura das 5 consultas do Slide 6)
-python scripts/run_benchmarks.py --dataset small --workload read
-
-# Executando o Locust dentro da rede Docker (recomendado para evitar overhead do host Windows)
-python scripts/run_benchmarks.py --mode docker --dataset small --workload read
-
-# Bateria com perfil grande (evidencia custo XML vs JSON vs Protobuf)
+# Bateria de leitura (5 consultas obrigatórias do Slide 6)
 python scripts/run_benchmarks.py --mode docker --dataset large --workload read
 
-# Bateria mista (leitura + criação/remoção) ou consulta aninhada (GraphQL vs múltiplas chamadas)
-python scripts/run_benchmarks.py --mode docker --dataset small --workload mixed
-python scripts/run_benchmarks.py --mode docker --dataset small --workload nested
+# Bateria mista (5 consultas de leitura + criação/remoção concorrente)
+python scripts/run_benchmarks.py --mode docker --dataset large --workload mixed
+
+# Bateria de consulta aninhada (1 requisição GraphQL vs. 12 chamadas encadeadas)
+python scripts/run_benchmarks.py --mode docker --dataset large --workload nested
 
 # Gerar tabela consolidada e gráficos (latência, p95, RPS, falhas e payload médio em bytes) em graficos/
 python scripts/plot_results.py
@@ -242,32 +238,32 @@ python scripts/plot_results.py
 ## 6. Metodologia dos Testes de Carga
 
 - **Ferramenta e Isolamento de Rede:** **Locust 2.47.0** em modo *headless*, executando em container próprio dentro da rede interna `streaming-net` do Docker Compose (`--mode docker`), eliminando o overhead de *port forwarding* do host Windows.
+- **Massa de Dados Única e Realista (`seed_large.json`):** **100 usuários**, **2.000 músicas** e **1.000 playlists** (**10 playlists por usuário**, com **100 músicas por playlist**), garantindo coleções com pelo menos 100 itens para evidenciar diferenças reais de serialização e tráfego de rede.
 - **Níveis de Concorrência Avaliados:** **10, 50, 100 e 200** usuários virtuais simultâneos (duração de 30 s por bateria, `wait_time` de 0,2 s a 0,8 s).
-- **Perfis de Carga de Trabalho (`128` baterias no total):**
-  1. **`small / read`**: 5 consultas obrigatórias de leitura sobre massa pequena (3–5 músicas/playlist).
-  2. **`small / mixed`**: 5 consultas de leitura + ciclo de criação e remoção de usuário em todos os protocolos.
-  3. **`small / nested`**: consulta composta (`usuario → playlists → músicas`), comparando **1 requisição GraphQL** contra múltiplas chamadas encadeadas em REST, SOAP e gRPC.
-  4. **`large / read`**: 5 consultas obrigatórias sobre massa grande (**200 músicas por playlist**), destacando o impacto real de serialização (XML vs. JSON vs. Protobuf).
-- **Confiabilidade:** todas as **705.067 requisições** distribuídas nas **128 baterias** foram concluídas com **0 falhas (0,0%)**.
+- **Perfis de Carga de Trabalho Simétricos (`96` baterias no total = `1` massa × `3` workloads × `8` serviços × `4` concorrências):**
+  1. **`large / read`**: 5 consultas obrigatórias de leitura pura.
+  2. **`large / mixed`**: 5 consultas de leitura + ciclo concorrente de criação e remoção de usuário.
+  3. **`large / nested`**: consulta hierárquica completa (`usuário → 10 playlists → 100 músicas/playlist`), comparando **1 requisição GraphQL** (1.000 músicas retornadas) contra **12 chamadas encadeadas** em REST, SOAP e gRPC.
+- **Confiabilidade:** todas as **726.005 requisições** distribuídas nas **96 baterias** foram concluídas com **0 falhas (0,0%)**.
 
 ---
 
 ## 7. Resultados Consolidados e Gráficos
 
-> Planilha consolidada com todas as 128 baterias: [graficos/tabela_desempenho.csv](graficos/tabela_desempenho.csv)
+> Planilha consolidada com todas as 96 baterias: [graficos/tabela_desempenho.csv](graficos/tabela_desempenho.csv)
 
-### 7.1 Massa Grande – Leitura (`large / read`, 200 usuários simultâneos)
+### 7.1 Leitura Pura (`large / read`, 200 usuários simultâneos)
 
 | Cenário | Reqs Totais | Falhas | Tempo Médio | Mediana (p50) | p95 | Vazão (RPS) | Payload Médio |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Java - gRPC** | 7.924 | 0% | **1,86 ms** | **2,0 ms** | **3,0 ms** | 268,56 req/s | 11.032 bytes |
-| **Java - REST** | 7.910 | 0% | 6,15 ms | 4,0 ms | 20,0 ms | 268,62 req/s | 15.831 bytes |
-| **Java - SOAP** | 7.878 | 0% | 6,46 ms | 4,0 ms | 19,0 ms | 268,55 req/s | **48.733 bytes** |
-| **Java - GraphQL** | 7.919 | 0% | 6,49 ms | 4,0 ms | 20,0 ms | **269,40 req/s** | **10.208 bytes** |
-| **Python - gRPC** | 7.445 | 0% | **2,44 ms** | **2,0 ms** | **5,0 ms** | 260,03 req/s | 11.223 bytes |
-| **Python - REST** | 7.751 | 0% | 12,43 ms | 7,0 ms | 41,0 ms | 264,09 req/s | 15.932 bytes |
-| **Python - SOAP** | 5.912 | 0% | 167,53 ms | 130,0 ms | 420,0 ms | 201,55 req/s | **48.727 bytes** |
-| **Python - GraphQL** | 4.063 | 0% | 464,50 ms | 470,0 ms | 890,0 ms | 138,41 req/s | **10.471 bytes** |
+| **Java - gRPC** | 7.467 | 0% | **1,98 ms** | **2,0 ms** | **4,0 ms** | 261,75 req/s | **27.091 bytes** |
+| **Java - REST** | 7.888 | 0% | 5,95 ms | 4,0 ms | 19,0 ms | **267,97 req/s** | 39.052 bytes |
+| **Java - GraphQL** | 7.824 | 0% | 6,34 ms | 4,0 ms | 18,0 ms | 266,46 req/s | 30.395 bytes |
+| **Java - SOAP** | 7.881 | 0% | 7,11 ms | 5,0 ms | 21,0 ms | 267,20 req/s | **100.463 bytes** |
+| **Python - gRPC** | 6.992 | 0% | **3,19 ms** | **2,0 ms** | **8,0 ms** | 235,53 req/s | **27.312 bytes** |
+| **Python - REST** | 7.489 | 0% | 31,38 ms | 18,0 ms | 94,0 ms | 255,42 req/s | 39.568 bytes |
+| **Python - SOAP** | 3.113 | 0% | 460,34 ms | 370,0 ms | 940,0 ms | 109,23 req/s | **98.531 bytes** |
+| **Python - GraphQL** | 2.164 | 0% | 1.259,11 ms | 1.100,0 ms | 2.200,0 ms | 73,83 req/s | 32.460 bytes |
 
 ![Tempo Médio - Large Read](graficos/tempo_medio_large_read.png)
 ![Percentil 95 - Large Read](graficos/percentil_95_large_read.png)
@@ -275,76 +271,57 @@ python scripts/plot_results.py
 ![Tamanho de Payload - Large Read](graficos/tamanho_payload_large_read.png)
 ![Taxa de Falhas - Large Read](graficos/taxa_falhas_large_read.png)
 
-### 7.2 Massa Pequena – Leitura (`small / read`, 200 usuários simultâneos)
+### 7.2 Carga Mista (`large / mixed`, 200 usuários simultâneos)
 
 | Cenário | Reqs Totais | Falhas | Tempo Médio | Mediana (p50) | p95 | Vazão (RPS) | Payload Médio |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Java - gRPC** | 7.935 | 0% | **0,63 ms** | **1,0 ms** | **1,0 ms** | **270,63 req/s** | **298 bytes** |
-| **Java - REST** | 7.905 | 0% | 4,83 ms | 3,0 ms | 14,0 ms | 269,54 req/s | 461 bytes |
-| **Java - GraphQL** | 7.922 | 0% | 5,72 ms | 4,0 ms | 18,0 ms | 269,35 req/s | 443 bytes |
-| **Java - SOAP** | 7.938 | 0% | 5,92 ms | 4,0 ms | 18,0 ms | 269,42 req/s | 1.271 bytes |
-| **Python - gRPC** | 7.531 | 0% | **1,72 ms** | **2,0 ms** | **3,0 ms** | 263,04 req/s | **286 bytes** |
-| **Python - SOAP** | 7.886 | 0% | 6,05 ms | 4,0 ms | 17,0 ms | 268,19 req/s | 1.327 bytes |
-| **Python - REST** | 7.872 | 0% | 8,16 ms | 5,0 ms | 25,0 ms | 267,51 req/s | 502 bytes |
-| **Python - GraphQL** | 6.664 | 0% | 95,16 ms | 87,0 ms | 250,0 ms | 227,16 req/s | 528 bytes |
+| **Java - gRPC** | 8.484 | 0% | **1,89 ms** | **2,0 ms** | **4,0 ms** | 287,76 req/s | **23.058 bytes** |
+| **Java - REST** | 8.551 | 0% | 5,74 ms | 4,0 ms | 16,0 ms | **291,02 req/s** | 33.623 bytes |
+| **Java - GraphQL** | 8.537 | 0% | 7,21 ms | 5,0 ms | 20,0 ms | 291,01 req/s | 25.727 bytes |
+| **Java - SOAP** | 8.506 | 0% | 9,56 ms | 6,0 ms | 31,0 ms | 289,61 req/s | **83.093 bytes** |
+| **Python - gRPC** | 7.023 | 0% | **3,23 ms** | **2,0 ms** | **9,0 ms** | 238,87 req/s | **23.335 bytes** |
+| **Python - REST** | 8.172 | 0% | 26,51 ms | 15,0 ms | 82,0 ms | 278,25 req/s | 34.147 bytes |
+| **Python - SOAP** | 3.895 | 0% | 385,68 ms | 280,0 ms | 750,0 ms | 132,83 req/s | **83.098 bytes** |
+| **Python - GraphQL** | 2.424 | 0% | 1.096,81 ms | 1.000,0 ms | 2.100,0 ms | 82,61 req/s | 28.052 bytes |
 
-![Tempo Médio - Small Read](graficos/tempo_medio_small_read.png)
-![Percentil 95 - Small Read](graficos/percentil_95_small_read.png)
-![Vazão RPS - Small Read](graficos/vazao_rps_small_read.png)
-![Tamanho de Payload - Small Read](graficos/tamanho_payload_small_read.png)
-![Taxa de Falhas - Small Read](graficos/taxa_falhas_small_read.png)
+![Tempo Médio - Large Mixed](graficos/tempo_medio_large_mixed.png)
+![Percentil 95 - Large Mixed](graficos/percentil_95_large_mixed.png)
+![Vazão RPS - Large Mixed](graficos/vazao_rps_large_mixed.png)
+![Tamanho de Payload - Large Mixed](graficos/tamanho_payload_large_mixed.png)
+![Taxa de Falhas - Large Mixed](graficos/taxa_falhas_large_mixed.png)
 
-### 7.3 Massa Pequena – Mista (`small / mixed`, 200 usuários simultâneos)
-
-| Cenário | Reqs Totais | Falhas | Tempo Médio | Mediana (p50) | p95 | Vazão (RPS) | Payload Médio |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Java - gRPC** | 8.573 | 0% | **1,55 ms** | **1,0 ms** | **3,0 ms** | 290,76 req/s | **248 bytes** |
-| **Java - REST** | 8.607 | 0% | 4,85 ms | 3,0 ms | 14,0 ms | 291,87 req/s | 388 bytes |
-| **Java - SOAP** | 8.603 | 0% | 5,50 ms | 4,0 ms | 15,0 ms | **293,81 req/s** | 1.123 bytes |
-| **Java - GraphQL** | 8.539 | 0% | 6,36 ms | 4,0 ms | 20,0 ms | 289,83 req/s | 417 bytes |
-| **Python - gRPC** | 8.531 | 0% | **1,92 ms** | **2,0 ms** | **3,0 ms** | 289,62 req/s | **245 bytes** |
-| **Python - SOAP** | 8.553 | 0% | 6,06 ms | 4,0 ms | 17,0 ms | 291,28 req/s | 1.183 bytes |
-| **Python - REST** | 8.512 | 0% | 7,65 ms | 5,0 ms | 22,0 ms | 290,29 req/s | 427 bytes |
-| **Python - GraphQL** | 6.665 | 0% | 131,60 ms | 150,0 ms | 270,0 ms | 227,34 req/s | 487 bytes |
-
-![Tempo Médio - Small Mixed](graficos/tempo_medio_small_mixed.png)
-![Percentil 95 - Small Mixed](graficos/percentil_95_small_mixed.png)
-![Vazão RPS - Small Mixed](graficos/vazao_rps_small_mixed.png)
-![Tamanho de Payload - Small Mixed](graficos/tamanho_payload_small_mixed.png)
-![Taxa de Falhas - Small Mixed](graficos/taxa_falhas_small_mixed.png)
-
-### 7.4 Massa Pequena – Consultas Aninhadas (`small / nested`, 200 usuários simultâneos)
+### 7.3 Consultas Aninhadas (`large / nested`, 200 usuários simultâneos)
 
 | Cenário | Reqs Totais | Falhas | Tempo Médio | Mediana (p50) | p95 | Vazão (RPS) | Payload Médio |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Java - gRPC** | 25.474 | 0% | **0,83 ms** | **1,0 ms** | **2,0 ms** | 880,01 req/s | **99 bytes** |
-| **Java - GraphQL** *(1 req/ciclo)* | 7.892 | 0% | 5,66 ms | 4,0 ms | 16,0 ms | 268,83 req/s | 408 bytes |
-| **Java - SOAP** | 26.543 | 0% | 6,55 ms | 4,0 ms | 23,0 ms | **909,45 req/s** | 613 bytes |
-| **Java - REST** | 18.821 | 0% | 54,50 ms | 47,0 ms | 140,0 ms | 655,97 req/s | 149 bytes |
-| **Python - gRPC** | 16.980 | 0% | **1,54 ms** | **1,0 ms** | **2,0 ms** | 533,64 req/s | **99 bytes** |
-| **Python - REST** | 19.426 | 0% | 55,80 ms | 46,0 ms | 150,0 ms | 667,25 req/s | 170 bytes |
-| **Python - SOAP** | 18.543 | 0% | 63,42 ms | 58,0 ms | 160,0 ms | 641,89 req/s | 645 bytes |
-| **Python - GraphQL** *(1 req/ciclo)* | 4.281 | 0% | 383,49 ms | 390,0 ms | 810,0 ms | 148,78 req/s | 429 bytes |
+| **Java - gRPC** | 33.072 | 0% | **0,97 ms** | **1,0 ms** | **2,0 ms** | 945,28 req/s | **4.244 bytes** |
+| **Java - GraphQL** *(1 req/ciclo)* | 7.844 | 0% | 8,45 ms | 6,0 ms | 25,0 ms | 266,90 req/s | 46.850 bytes |
+| **Java - REST** | 27.831 | 0% | 96,14 ms | 95,0 ms | 200,0 ms | **962,38 req/s** | 6.434 bytes |
+| **Java - SOAP** | 23.287 | 0% | 122,59 ms | 120,0 ms | 260,0 ms | 802,55 req/s | 13.907 bytes |
+| **Python - gRPC** | 20.796 | 0% | **1,64 ms** | **1,0 ms** | **3,0 ms** | 583,99 req/s | **4.244 bytes** |
+| **Python - REST** | 25.692 | 0% | 113,81 ms | 110,0 ms | 220,0 ms | 869,82 req/s | 6.429 bytes |
+| **Python - SOAP** | 20.160 | 0% | 154,23 ms | 140,0 ms | 340,0 ms | 687,53 req/s | 13.909 bytes |
+| **Python - GraphQL** *(1 req/ciclo)* | 1.388 | 0% | 1.742,63 ms | 1.600,0 ms | 2.700,0 ms | 47,31 req/s | 48.418 bytes |
 
-![Tempo Médio - Small Nested](graficos/tempo_medio_small_nested.png)
-![Percentil 95 - Small Nested](graficos/percentil_95_small_nested.png)
-![Vazão RPS - Small Nested](graficos/vazao_rps_small_nested.png)
-![Tamanho de Payload - Small Nested](graficos/tamanho_payload_small_nested.png)
-![Taxa de Falhas - Small Nested](graficos/taxa_falhas_small_nested.png)
+![Tempo Médio - Large Nested](graficos/tempo_medio_large_nested.png)
+![Percentil 95 - Large Nested](graficos/percentil_95_large_nested.png)
+![Vazão RPS - Large Nested](graficos/vazao_rps_large_nested.png)
+![Tamanho de Payload - Large Nested](graficos/tamanho_payload_large_nested.png)
+![Taxa de Falhas - Large Nested](graficos/taxa_falhas_large_nested.png)
 
 ---
 
 ## 8. Análise Crítica e Principais Conclusões Técnicas
 
 1. **Impacto da Serialização no Tamanho de Payload (`large / read`):**
-   - **SOAP (XML)** gerou payloads em média **~48,7 KB**, cerca de **3,1× maiores que REST (JSON, ~15,9 KB)** e **4,4× maiores que gRPC (Protobuf, ~11,1 KB)**, em função da verbosidade das tags XML com namespace repetidas para cada música.
-   - **GraphQL (~10,3 KB)** atingiu o menor tráfego médio no `large / read` por retornar apenas os campos requisitados na query (eliminando *over-fetching*), enquanto o **gRPC (~11,1 KB)** manteve compactação binária sem repetição de nomes de campo e menor custo de CPU.
-2. **Desempenho sob Payloads Grandes e Alta Concorrência:**
-   - **gRPC liderou em ambas as linguagens** sob 200 usuários em `large / read`: **1,86 ms** (p95 **3,0 ms**) em Java e **2,44 ms** (p95 **5,0 ms**) em Python, beneficiado por HTTP/2 multiplexado e Protobuf binário.
-   - Em **Java** (servidores multi-thread Tomcat/Netty), REST (`6,15 ms`), SOAP (`6,46 ms`) e GraphQL (`6,49 ms`) mantiveram latência baixa e vazão estável (~269 req/s).
-   - Em **Python** (`uvicorn` em processo único), o aumento do payload para 200 músicas/playlist expôs o gargalo de serialização em processo único: SOAP saltou de `6,05 ms` (`small`) para **167,53 ms** (`large`, p95 de `420 ms`), e GraphQL (Strawberry) atingiu **464,50 ms** (p95 de `890 ms`, caindo para `138,41 req/s`).
-3. **Consultas Aninhadas e *Under-fetching* (`small / nested`):**
-   - Para recuperar usuário + playlists + músicas, **GraphQL resolveu em 1 única requisição por ciclo** (`5,66 ms` no Java, `7.892` requisições totais), enquanto REST, SOAP e gRPC precisaram de múltiplas chamadas encadeadas (`18.821` a `26.543` requisições totais).
-   - Sob 200 usuários no `nested`, o **Java GraphQL** manteve `5,66 ms` por operação completa, enquanto as chamadas em cascata elevaram o tempo médio individual do **REST** para `54,50 ms` (Java) e `55,80 ms` (Python); já o **gRPC** absorveu as ~25,5 mil RPCs em `0,83 ms` médios graças à multiplexação HTTP/2.
+   - **SOAP (XML)** gerou payloads médios de **~98,5 KB a 100,5 KB** (chegando a >250 KB em `listar_musicas`), cerca de **2,5× maiores que REST (JSON, ~39,3 KB)** e **3,6× a 3,7× maiores que gRPC (Protobuf, ~27,2 KB)**, em função da verbosidade das tags XML com namespace repetidas para cada item.
+   - **gRPC (~27,2 KB)** atingiu o **menor tráfego médio** tanto em `read` quanto em `mixed` graças à codificação binária compacta sem repetição de nomes de campo, superando inclusive a seleção de campos do **GraphQL (~30,4–32,5 KB em JSON)** e o JSON completo do **REST (~39,1–39,6 KB)**.
+2. **Desempenho sob Payloads Grandes e Alta Concorrência (`read` e `mixed`):**
+   - **gRPC liderou nas duas linguagens** sob 200 usuários em `large / read`: **1,98 ms** (p95 **4,0 ms**) em Java e **3,19 ms** (p95 **8,0 ms**) em Python, beneficiado por HTTP/2 multiplexado e Protobuf binário.
+   - Em **Java** (Tomcat/Netty multi-thread), todas as tecnologias escalaram até **~262–268 req/s** no `read` e **~288–291 req/s** no `mixed`, mantendo a latência média abaixo de **7,2 ms** no `read` e abaixo de **9,6 ms** no `mixed` — sem degradação relevante por contenção de *locks*.
+   - Em **Python** (`uvicorn` em processo único), payloads maiores expuseram o custo de serialização em CPU: em `large / read` a 200 usuários, **REST** manteve **31,38 ms** (`255,4 req/s`), enquanto **SOAP** atingiu **460,34 ms** (p95 de `940 ms`, `109,2 req/s`) e **GraphQL (Strawberry)** chegou a **1.259,11 ms** (p95 de `2.200 ms`, `73,8 req/s`).
+3. **Consultas Aninhadas e *Under-fetching* (`large / nested`):**
+   - Para recuperar `usuário → 10 playlists → 100 músicas/playlist`, **GraphQL resolveu tudo em 1 única requisição por ciclo** (`8,45 ms` médios no Java, `7.844` requisições totais para entregar 1.000 músicas/ciclo), enquanto REST, SOAP e gRPC precisaram de **12 chamadas encadeadas por ciclo** (`20.160` a `33.072` requisições totais).
+   - O efeito em cascata das 12 chamadas sequenciais elevou a latência individual do **REST** para `96,14 ms` (Java) e `113,81 ms` (Python) e do **SOAP** para `122,59 ms` (Java) e `154,23 ms` (Python), enquanto o **gRPC** absorveu as `33.072` RPCs no Java em **0,97 ms médios** (`945,3 req/s`) via HTTP/2 multiplexado. No **Python GraphQL**, porém, resolver 1.000 objetos `MusicaType` por requisição em processo único saturou a CPU (`1.742,63 ms` médios, `47,3 req/s`).
 4. **Estabilidade de Conexões (`0,0%` de falhas):**
-   - Após o ajuste de *keep-alive* no Tomcat embutido (`max-keep-alive-requests=-1`), todas as **705.067 requisições** das 128 baterias encerraram com **0% de falha**.
+   - Todas as **726.005 requisições** distribuídas nas **96 baterias** — inclusive nas cargas mais pesadas com 200 usuários simultâneos — encerraram com **0% de falha**.
